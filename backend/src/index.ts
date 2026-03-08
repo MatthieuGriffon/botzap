@@ -5,10 +5,15 @@ import Fastify from 'fastify';
 import helmet from '@fastify/helmet';
 import cors from '@fastify/cors';
 import rateLimit from '@fastify/rate-limit';
+import jwt from '@fastify/jwt';
 import rawBody from 'fastify-raw-body';
 import getPool from './db';
 import redisClient from './redis';
 import webhookRoutes from './routes/webhook';
+import authRoutes from './routes/auth';
+import conversationRoutes from './routes/conversations';
+import settingsRoutes from './routes/settings';
+
 
 const app = Fastify({
   logger: {
@@ -58,7 +63,7 @@ const start = async () => {
 
   await app.register(cors, {
     origin: process.env.FRONTEND_URL || 'http://localhost:5173',
-    methods: ['GET', 'POST', 'PUT', 'DELETE']
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH']
   });
 
   await app.register(rateLimit, {
@@ -66,10 +71,17 @@ const start = async () => {
     timeWindow: '1 minute'
   });
 
+  await app.register(jwt, {
+    secret: process.env.JWT_SECRET || 'botzap-secret-change-in-prod'
+  });
+
   // ============================================
   // Routes
   // ============================================
   await app.register(webhookRoutes, { prefix: '/api' });
+  await app.register(authRoutes, { prefix: '/api' });
+  await app.register(conversationRoutes, { prefix: '/api' });
+  await app.register(settingsRoutes, { prefix: '/api' });
 
   // ============================================
   // Route de santé

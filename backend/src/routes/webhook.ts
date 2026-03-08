@@ -1,6 +1,8 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import crypto from 'crypto';
 import getPool from '../db';
+import { generateReply } from '../services/claude';
+import { sendMessage } from '../services/whatsapp';
 
 // ============================================
 // Types
@@ -79,7 +81,6 @@ export default async function webhookRoutes(app: FastifyInstance) {
     request: FastifyRequest<{ Body: WebhookBody }>,
     reply: FastifyReply
   ) => {
-    // Vérification signature
     const signature = request.headers['x-hub-signature-256'] as string;
     if (!signature) {
       app.log.warn('❌ Signature manquante');
@@ -95,7 +96,6 @@ export default async function webhookRoutes(app: FastifyInstance) {
     // Meta attend toujours un 200 rapide
     reply.status(200).send('OK');
 
-    // Traitement asynchrone
     const body = request.body;
     if (body.object !== 'whatsapp_business_account') return;
 
@@ -165,7 +165,7 @@ async function handleIncomingMessage(message: WhatsAppMessage, app: FastifyInsta
 
     app.log.info(`💾 Message sauvegardé — conversation ${conversationId}`);
 
-    // Vérification bot actif
+    // Vérification bot global
     const settingsResult = await pool.query('SELECT bot_active FROM bot_settings WHERE id = 1');
     const globalBotActive = settingsResult.rows[0]?.bot_active;
 
@@ -174,8 +174,28 @@ async function handleIncomingMessage(message: WhatsAppMessage, app: FastifyInsta
       return;
     }
 
-    // TODO : appel Claude + envoi réponse (prochaine étape)
-    app.log.info(`🤖 Bot actif — appel Claude à venir`);
+    // Génération réponse Claude
+    app.log.info(`🤖 Appel Claude pour conversation ${conversationId}`);
+    const reply = await generateReply(conversationId, content);
+
+    // Envoi WhatsApp
+    await sendMessage(phoneNumber, reply);
+    app.log.info(`📤 Réponse envoyée à ${phoneNumber}`);
+
+    // Sauvegarde réponse bot
+    await pool.query(
+      `INSERT INTO messages (conversation_id, direction, content)
+       VALUES ($1, 'out', $2)`,
+      [conversationId, reply]
+    );
+
+    // Mise à jour last_message_at
+    await pool.query(
+      `UPDATE conversations SET last_message_at = NOW() WHERE id = $1`,
+      [conversationId]
+    );
+
+    app.log.info(`✅ Échange complet traité pour ${phoneNumber}`);
 
   } catch (err) {
     app.log.error({ err }, '❌ Erreur traitement message');
